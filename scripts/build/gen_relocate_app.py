@@ -567,8 +567,11 @@ def get_obj_filename(all_obj_files, filename):
     # get the object file name which is almost always pended with .obj
     obj_filename = filename.split("/")[-1] + ".obj"
 
+    # Patched for compatibility with PlatformIO
+    o_filename = filename.split("/")[-1].split(".")[0] + ".o"
+
     for obj_file in all_obj_files:
-        if obj_file.name == obj_filename and filename.split("/")[-2] in obj_file.parent.name:
+        if (obj_file.name == obj_filename or obj_file.name == o_filename) and filename.split("/")[-2] in obj_file.parent.name:
             return str(obj_file)
 
 
