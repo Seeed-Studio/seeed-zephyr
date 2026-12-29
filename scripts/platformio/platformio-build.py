@@ -119,7 +119,9 @@ def populate_zephyr_env_vars(zephyr_env, board_config):
     if not IS_WINDOWS:
         additional_packages.append(platform.get_package_dir("tool-gperf"))
 
-    zephyr_env["PATH"] = os.pathsep.join(additional_packages)
+    zephyr_env["PATH"] = os.pathsep.join(
+        additional_packages + [zephyr_env.get("PATH", "")]
+    )
 
 
 def is_proper_zephyr_project():
@@ -1683,7 +1685,7 @@ def install_python_deps():
     if IS_WINDOWS and "windows-curses" not in installed_packages:
         env.Execute(
             env.VerboseAction(
-                '"%s" -m pip install windows-curses' % python_exe_path,
+                '"%s" -m pip install --no-cache-dir --disable-pip-version-check windows-curses' % python_exe_path,
                 "Installing windows-curses package",
             )
         )
@@ -1692,7 +1694,7 @@ def install_python_deps():
         env.Execute(
             env.VerboseAction(
                 (
-                    '"%s" -m pip install -U ' % python_exe_path
+                    '"%s" -m pip install --no-cache-dir --disable-pip-version-check -U ' % python_exe_path
                     + " ".join(
                         ['"%s%s"' % (p, deps[p]) for p in packages_to_install]
                     )
