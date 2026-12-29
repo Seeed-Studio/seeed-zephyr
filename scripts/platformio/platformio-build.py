@@ -508,14 +508,19 @@ def get_boot_signature_key_file(project_settings):
     if not os.path.isabs(signature_key_file) and not os.path.isfile(
         signature_key_file
     ):
-        print(
-            "Warning: MCUboot signature key is not specified! "
-            "The default `root-rsa-2048.pem` will be used!"
-        )
-
-        signature_key_file = os.path.join(
-            FRAMEWORK_DIR, "_pio", "bootloader", "mcuboot", "root-rsa-2048.pem"
-        )
+        bundled_key = os.path.join(
+            FRAMEWORK_DIR, "_pio", "bootloader", "mcuboot", signature_key_file
+        ) if signature_key_file else ""
+        if bundled_key and os.path.isfile(bundled_key):
+            signature_key_file = bundled_key
+        else:
+            print(
+                "Warning: MCUboot signature key is not specified! "
+                "The default `root-rsa-2048.pem` will be used!"
+            )
+            signature_key_file = os.path.join(
+                FRAMEWORK_DIR, "_pio", "bootloader", "mcuboot", "root-rsa-2048.pem"
+            )
 
     if not os.path.isfile(signature_key_file):
         print(
@@ -1827,9 +1832,6 @@ def get_libcc_dir():
 
 
 def GenerateMCUbootBinaryCmd(env, target, source):
-    if "mcuboot-image" not in COMMAND_LINE_TARGETS:
-        return None
-
     signature_key = get_boot_signature_key_file(project_settings)
     boot_header_len = board.get("build.zephyr.bootloader.header_len", "")
     flash_alignment = board.get("build.zephyr.bootloader.flash_alignment", "")
@@ -1870,6 +1872,9 @@ def GenerateMCUbootBinaryCmd(env, target, source):
         ),
         "sign",
     ]
+
+    if board.get("build.zephyr.bootloader.pure", False):
+        cmd.append("--pure")
 
     if signature_key:
         cmd.extend(["--key", signature_key])
