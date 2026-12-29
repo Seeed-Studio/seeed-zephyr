@@ -1129,7 +1129,9 @@ def extract_link_args(target_config):
                     link_args["lib_paths"].append(os.path.dirname(fragment))
                 link_args["project_libs"]["standard_libs"].extend(
                     [
-                        os.path.basename(lib)
+                        ("-l" + os.path.basename(lib)[:-2][3:])
+                        if os.path.basename(lib).startswith("lib")
+                        else os.path.basename(lib)
                         for lib in args
                         if lib.endswith(".a")
                     ]
