@@ -80,6 +80,11 @@ if(GNULD_LINKER)
   )
 
   if(${gnuld_status} EQUAL 0)
+    # GNU Arm Embedded GCC 8 on Windows writes --version to stderr.
+    if(CMAKE_HOST_WIN32 AND "${gnuld_version_output}" STREQUAL "")
+      set(gnuld_version_output "${gnuld_error_output}")
+    endif()
+
     # Extract GNU ld version. Different distros have their
     # own version scheme so we need to account for that.
     # Examples:
@@ -89,7 +94,7 @@ if(GNULD_LINKER)
     # - "GNU ld version 2.17.50.0.9 20070103"
     string(REGEX
       MATCH "GNU ld (\\(.+\\)|version) ([0-9]+[.][0-9]+[.]?[0-9]*).*"
-      out_var ${gnuld_version_output}
+      out_var "${gnuld_version_output}"
     )
     set(GNULD_VERSION_STRING ${CMAKE_MATCH_2} CACHE STRING "GNU ld version" FORCE)
   endif()
