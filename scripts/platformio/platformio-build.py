@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import hashlib
 import json
 import os
 import subprocess
@@ -1659,7 +1660,21 @@ def get_zephyr_venv_dir():
     )
 
 
-def install_python_deps():
+def clear_docopt_wheels():
+    # Older Windows installations may have a broken cached docopt wheel.
+    local = os.environ.get("LOCALAPPDATA")
+    if not IS_WINDOWS or not local:
+        return
+    for root, _, files in os.walk(os.path.join(local, "pip", "cache", "wheels")):
+        for name in files:
+            if name.startswith("docopt-") and name.endswith(".whl"):
+                try:
+                    os.remove(os.path.join(root, name))
+                except OSError:
+                    pass
+
+
+def install_python_deps(marker, venv_info):
     def _get_installed_pip_packages(python_exe_path):
         result = {}
         packages = {}
@@ -1699,50 +1714,47 @@ def install_python_deps():
         "jsonschema": "~=4.25.1"
     }
 
+    if IS_WINDOWS:
+        deps["windows-curses"] = ""
+
+    requirements = os.path.join(FRAMEWORK_DIR, "scripts", "requirements-base.txt")
+    pinned = [name + spec for name, spec in deps.items()]
+    # Keep existing environments reusable across the move from the platform.
+    with open(requirements, "rb") as fp:
+        digest = hashlib.sha256(fp.read())
+    for dep in pinned:
+        digest.update(dep.encode("utf-8") + b"\x00")
+    deps_sha = digest.hexdigest()
+
     python_exe_path = get_python_exe()
-    installed_packages = _get_installed_pip_packages(python_exe_path)
-    packages_to_install = []
-    for package, spec in deps.items():
-        if package not in installed_packages:
-            packages_to_install.append(package)
-        elif spec:
-            version_spec = semantic_version.Spec(spec)
-            if not version_spec.match(installed_packages[package]):
-                packages_to_install.append(package)
+    pip = [
+        python_exe_path, "-m", "pip", "install",
+        "--no-cache-dir", "--disable-pip-version-check",
+    ]
+    if venv_info.get("deps_sha") != deps_sha:
+        clear_docopt_wheels()
+        # Apply PlatformIO's constraints last. A failed install must retry.
+        subprocess.run(pip + ["-r", requirements], check=True)
+        subprocess.run(pip + pinned, check=True)
+        venv_info["deps_sha"] = deps_sha
+        with open(marker, "w", encoding="utf8") as fp:
+            json.dump(venv_info, fp, indent=2)
+        return
 
-    if IS_WINDOWS and "windows-curses" not in installed_packages:
-        env.Execute(
-            env.VerboseAction(
-                '"%s" -m pip install --no-cache-dir --disable-pip-version-check windows-curses' % python_exe_path,
-                "Installing windows-curses package",
-            )
-        )
-
-    if packages_to_install:
-        env.Execute(
-            env.VerboseAction(
-                (
-                    '"%s" -m pip install --no-cache-dir --disable-pip-version-check -U ' % python_exe_path
-                    + " ".join(
-                        ['"%s%s"' % (p, deps[p]) for p in packages_to_install]
-                    )
-                ),
-                "Installing Zephyr's Python dependencies",
-            )
-        )
+    # The digest describes the inputs. Still repair missing or changed packages.
+    installed = _get_installed_pip_packages(python_exe_path)
+    missing = [
+        name + spec for name, spec in deps.items()
+        if name not in installed
+        or (spec and not semantic_version.Spec(spec).match(installed[name]))
+    ]
+    if missing:
+        subprocess.run(pip + ["-U"] + missing, check=True)
+    else:
+        print("[zephyr-prep] venv dependencies unchanged, skipping pip install")
 
 
 def ensure_python_venv_available():
-    def _is_venv_outdated(venv_data_file):
-        try:
-            with open(venv_data_file, "r", encoding="utf8") as fp:
-                venv_data = json.load(fp)
-                if venv_data.get("version", "") != ZEPHYR_ENV_VERSION:
-                    return True
-                return False
-        except Exception:
-            return True
-
     def _create_venv(venv_dir):
         pip_path = os.path.join(
             venv_dir,
@@ -1752,7 +1764,7 @@ def ensure_python_venv_available():
 
         if os.path.isdir(venv_dir):
             try:
-                print("Removing an oudated Zephyr virtual environment")
+                print("Removing an outdated Zephyr virtual environment")
                 shutil.rmtree(venv_dir)
             except OSError:
                 print(
@@ -1779,25 +1791,31 @@ def ensure_python_venv_available():
 
     venv_dir = get_zephyr_venv_dir()
     venv_data_file = os.path.join(venv_dir, "pio-zephyr-venv.json")
-    if not os.path.isfile(venv_data_file) or _is_venv_outdated(venv_data_file):
+    try:
+        with open(venv_data_file, encoding="utf8") as fp:
+            info = json.load(fp)
+    except (OSError, ValueError):
+        info = {}
+
+    if (
+        not isinstance(info, dict)
+        or info.get("version") != ZEPHYR_ENV_VERSION
+        or not os.path.isfile(get_python_exe())
+    ):
         _create_venv(venv_dir)
+        info = {"version": ZEPHYR_ENV_VERSION}
         with open(venv_data_file, "w", encoding="utf8") as fp:
-            venv_info = {"version": ZEPHYR_ENV_VERSION}
-            json.dump(venv_info, fp, indent=2)
+            json.dump(info, fp, indent=2)
+
+    install_python_deps(venv_data_file, info)
 
 
 def get_python_exe():
-    python_exe_path = os.path.join(
+    return os.path.join(
         get_zephyr_venv_dir(),
         "Scripts" if IS_WINDOWS else "bin",
         "python" + (".exe" if IS_WINDOWS else ""),
     )
-
-    assert os.path.isfile(python_exe_path), (
-        "Error: Missing Python executable file `%s`" % python_exe_path
-    )
-
-    return python_exe_path
 
 
 def install_bundled_projects(manifest_path):
@@ -1930,7 +1948,6 @@ if " " in FRAMEWORK_DIR:
 #
 
 ensure_python_venv_available()
-install_python_deps()
 
 #
 # Install Zephyr dependencies
